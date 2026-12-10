@@ -1,16 +1,34 @@
 {
   "name": "pizzahub-server",
   "version": "1.0.0",
-  "description": "",
+  "description": "PizzaHub REST API — Express, MongoDB, Better Auth, Stripe and ImgBB",
   "main": "index.js",
+  "type": "module",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1", "dev": "nodemon index.js"
+    "dev": "nodemon index.js",
+    "start": "node index.js",
+    "seed": "node scripts/seed.js"
   },
-  "keywords": [],
+  "keywords": [
+    "pizzahub",
+    "express",
+    "mongodb",
+    "better-auth",
+    "stripe"
+  ],
   "author": "",
   "license": "ISC",
-  "type": "module",
   "dependencies": {
-    "express": "^5.3.0"
+    "better-auth": "^1.7.30",
+    "cors": "^2.8.6",
+    "dotenv": "^17.4.2",
+    "express": "^5.3.0",
+    "jose": "^6.2.9",
+    "mongodb": "^7.6.1",
+    "multer": "^2.1.1",
+    "stripe": "^22.2.2"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.14"
   }
 }
