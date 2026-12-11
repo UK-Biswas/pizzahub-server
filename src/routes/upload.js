@@ -36,6 +36,13 @@ async function uploadToImgbb(buffer, name) {
   const payload = await response.json().catch(() => null);
 
   if (!response.ok || !payload?.success) {
+    const code = payload?.error?.code;
+    if (code === 103) {
+      throw new HttpError(
+        502,
+        "Image hosting rejected the upload. Please check that IMGBB_API_KEY is valid and active.",
+      );
+    }
     throw new HttpError(
       502,
       payload?.error?.message || "Image upload failed. Please try again.",

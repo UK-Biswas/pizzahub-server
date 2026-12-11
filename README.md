@@ -1,0 +1,259 @@
+# 🍕 PizzaHub — API
+
+The REST API powering **PizzaHub**, a premium pizza ordering marketplace. Built with Node.js, Express 5, MongoDB and Better Auth, with Stripe subscriptions and ImgBB image uploads.
+
+> The Next.js client lives in the companion [`pizzahub-client`](../pizzahub-client) repository.
+
+---
+
+## ✨ What this API does
+
+- Email/password and Google sign in via **Better Auth** (sessions + JWT)
+- Role-based access control for **customer**, **vendor** and **admin**
+- Public menu browsing with search, filters, sorting, pagination and reviews
+- Customer ordering with delivery details, cancellation and status history
+- Vendor menu CRUD, availability toggles, order acceptance and analytics
+- Free plan enforcement (3 active menu items) and **Premium** upgrades via Stripe
+- Admin user blocking, menu moderation, platform stats and transaction ledger
+- Image uploads proxied to **ImgBB**
+- All business data stored in **MongoDB** — no static or demo data is required at runtime
+
+---
+
+## 🧱 Tech stack
+
+| Layer | Technology |
+| --- | --- |
+| Runtime | Node.js 20+ (ES Modules) |
+| Framework | Express 5 |
+| Database | MongoDB (official driver) |
+| Auth | Better Auth (`bearer`, `jwt` plugins, MongoDB adapter) |
+| Payments | Stripe Checkout + webhooks |
+| Images | ImgBB API via Multer |
+| Validation | Hand-written validators with typed `HttpError`s |
+| JWT verification | `jose` remote JWKS |
+
+---
+
+## 🗂️ Project structure
+
+```
+index.js                    # Express app, CORS, Stripe webhook, routers
+scripts/
+└── seed.js                 # Creates collections, indexes, admin; optional demo data
+src/
+├── config/env.js           # Typed environment configuration
+├── db/mongo.js             # MongoDB client, collections, indexes
+├── lib/auth.js             # Better Auth configuration
+├── middleware/auth.js      # JWT/role guards, errors, plan checks
+├── routes/
+│   ├── admin.js            # Admin analytics and moderation
+│   ├── me.js               # Current profile
+│   ├── menu.js             # Public menu + reviews
+│   ├── orders.js           # Customer orders
+│   ├── subscription.js     # Stripe checkout/status/webhook
+│   ├── upload.js           # ImgBB upload endpoint
+│   └── vendor.js           # Vendor menu, orders, stats
+└── utils/                  # Validation, order hydration, serializers
+```
+
+---
+
+## 🚀 Getting started
+
+### 1. Requirements
+
+- Node.js 20+
+- npm 10+
+- A MongoDB database (local `mongodb://127.0.0.1:27017` or MongoDB Atlas)
+
+### 2. Install
+
+```bash
+npm install
+```
+
+### 3. Environment
+
+Copy `.env.example` to `.env` and fill in the values:
+
+```bash
+cp .env.example .env
+```
+
+| Variable | Required | Description |
+| --- | --- | --- |
+| `PORT` | no | API port (default `5000`) |
+| `CLIENT_URL` | yes | Public origin of the Next.js client, e.g. `http://localhost:3000` |
+| `BETTER_AUTH_URL` | yes | Auth origin — use the **client** origin so OAuth callbacks are proxied |
+| `BETTER_AUTH_SECRET` | yes | Random 32+ character secret |
+| `MONGODB_URI` | yes | MongoDB connection string |
+| `MONGODB_DB` | no | Database name (default `pizzahub`) |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | no | Enable Google sign in |
+| `STRIPE_SECRET_KEY` | for Premium | Stripe secret key |
+| `STRIPE_WEBHOOK_SECRET` | for Premium | Stripe webhook signing secret |
+| `STRIPE_PREMIUM_PRICE_ID` | for Premium | Recurring Stripe price for the Premium plan |
+| `PREMIUM_CURRENCY` / `PREMIUM_AMOUNT` | no | Display amount/currency (defaults `usd` / `999`) |
+| `IMGBB_API_KEY` | for uploads | ImgBB API key |
+| `JWT_ISSUER` / `JWT_AUDIENCE` | no | JWT claims (defaults `pizzahub` / `pizzahub-api`) |
+| `INTERNAL_API_URL` | no | URL used to read the API's own JWKS (default `http://127.0.0.1:PORT`) |
+| `ADMIN_NAME` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` | for setup | First admin account |
+
+Google OAuth authorized redirect URI:
+
+```
+http://localhost:3000/api/auth/callback/google
+```
+
+### 4. Set up the database
+
+```bash
+npm run setup
+```
+
+This connects to MongoDB, creates every required collection (`user`, `session`, `account`, `verification`, `menuItems`, `orders`, `transactions`), builds indexes and creates the admin account from `ADMIN_EMAIL` / `ADMIN_PASSWORD`. **No placeholder business data is inserted.**
+
+For a local demo marketplace (demo vendors, menu items, orders and a transaction), opt in explicitly:
+
+```bash
+# PowerShell
+$env:SEED_DEMO_DATA="true"; npm run seed
+
+# macOS / Linux
+SEED_DEMO_DATA=true npm run seed
+```
+
+### 5. Run
+
+```bash
+npm run dev    # nodemon
+npm run start  # production
+```
+
+The API starts on `http://localhost:5000`. Health check: `GET /api/health`.
+
+---
+
+## 🔐 Authentication flow
+
+1. The client signs in through Better Auth at `/api/auth/*`, proxied by Next.js to this API.
+2. The API issues a session cookie **and** a bearer token (Better Auth `bearer` plugin).
+3. The client exchanges the session for a short-lived JWT at `GET /api/auth/token`.
+4. Business endpoints receive `Authorization: Bearer <jwt>`.
+5. The JWT is verified against the API's own JWKS (`/api/auth/jwks`) using `jose`, then the user is loaded from MongoDB to check role and block status.
+
+Public sign-up only allows the `vendor` and `customer` roles. Admin accounts are created exclusively by the setup script.
+
+---
+
+## 📚 API overview
+
+### Public
+
+| Method | Route | Description |
+| --- | --- | --- |
+| `GET` | `/api/health` | Health check |
+| `GET` | `/api/menu` | Paginated menu (`search`, `category`, `location`, `minPrice`, `maxPrice`, `sort`) |
+| `GET` | `/api/menu/:id` | Item details + related items |
+| `GET` | `/api/menu/categories` | Categories with counts |
+| `GET` | `/api/menu/locations` | Available locations |
+| `GET` | `/api/menu/featured` | Featured items (Premium vendors first) |
+| `GET` | `/api/menu/:id/reviews` | Reviews for an item |
+| `POST` | `/api/menu/:id/reviews` | Review an item (customer, accepted order, once per item) |
+| `GET` | `/api/menu/vendor/:vendorId` | Public vendor summary |
+
+### Authenticated
+
+| Method | Route | Role | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/me` | any | Current profile |
+| `PATCH` | `/api/me` | any | Update name / business name / image |
+| `GET` | `/api/orders/stats` | customer | Order stats + 6-month series |
+| `GET` | `/api/orders/mine` | customer | Order history |
+| `GET` | `/api/orders/:id` | owner/vendor/admin | Order details |
+| `POST` | `/api/orders` | customer | Place an order |
+| `PATCH` | `/api/orders/:id/cancel` | customer | Cancel a pending order |
+| `GET` | `/api/vendor/stats` | vendor | Menu and order analytics |
+| `GET` | `/api/vendor/meta` | vendor | Categories for the item form |
+| `GET` | `/api/vendor/menu` | vendor | Own menu |
+| `POST` | `/api/vendor/menu` | vendor | Create item (Free plan limit enforced) |
+| `PATCH` | `/api/vendor/menu/:id` | vendor | Edit item |
+| `PATCH` | `/api/vendor/menu/:id/availability` | vendor | Toggle availability |
+| `DELETE` | `/api/vendor/menu/:id` | vendor | Delete item |
+| `GET` | `/api/vendor/orders` | vendor | Incoming orders |
+| `PATCH` | `/api/vendor/orders/:id` | vendor | Accept or reject (`action: "accept" \| "reject"`) |
+| `GET` | `/api/subscription/status` | vendor | Plan + billing history |
+| `POST` | `/api/subscription/checkout` | vendor | Create Stripe Checkout session |
+| `GET` | `/api/subscription/checkout/:sessionId` | vendor | Verify a checkout session |
+| `POST` | `/api/upload` | vendor/admin | Upload an image (`multipart/form-data`, field `image`) |
+| `POST` | `/api/stripe/webhook` | Stripe | Subscription lifecycle webhook |
+
+### Admin
+
+| Method | Route | Description |
+| --- | --- | --- |
+| `GET` | `/api/admin/stats` | Platform stats + 6-month order series |
+| `GET` | `/api/admin/users` | Search users (`search`, `role`, pagination) |
+| `PATCH` | `/api/admin/users/:id/block` | Block/unblock a user |
+| `GET` | `/api/admin/menu` | Moderate menu (`status`, `search`, pagination) |
+| `PATCH` | `/api/admin/menu/:id/status` | Approve/reject an item |
+| `DELETE` | `/api/admin/menu/:id` | Delete an item |
+| `GET` | `/api/admin/transactions` | Transaction ledger |
+
+---
+
+## 🗄️ Data model
+
+| Collection | Purpose |
+| --- | --- |
+| `user` | Accounts with `role`, `isBlocked`, `businessName`, `subscriptionPlan`, `subscriptionExpiresAt` |
+| `session`, `account`, `verification` | Better Auth managed |
+| `menuItems` | Dishes (images, price, category, location, status, embedded reviews) |
+| `orders` | Customer orders with delivery details and status |
+| `transactions` | Stripe subscription payments |
+
+Business records use string UUID `_id`s so they can be joined with Better Auth user ids.
+
+---
+
+## 💳 Stripe setup
+
+1. Create a recurring **Price** in Stripe for the Premium plan and set `STRIPE_PREMIUM_PRICE_ID`.
+2. Add a webhook endpoint pointing to `POST /api/stripe/webhook` with these events:
+   - `checkout.session.completed`
+   - `invoice.payment_succeeded`
+   - `invoice.payment_failed`
+   - `customer.subscription.created`
+   - `customer.subscription.updated`
+   - `customer.subscription.deleted`
+3. Copy the signing secret into `STRIPE_WEBHOOK_SECRET`.
+
+Premium lasts 30 days per payment, lifts the 3-item limit and gives featured placement plus a Premium badge.
+
+---
+
+## ☁️ Deployment (Render)
+
+- Build command: `npm install`
+- Start command: `npm start`
+- Set every environment variable from the table above.
+- Use `CLIENT_URL` and `BETTER_AUTH_URL` = your deployed client origin.
+- Set `INTERNAL_API_URL` to the deployed API origin so JWKS verification works.
+- Add the production Google callback and Stripe webhook URLs.
+
+---
+
+## 🧪 Scripts
+
+| Command | Description |
+| --- | --- |
+| `npm run dev` | Start with nodemon |
+| `npm run start` | Start production server |
+| `npm run setup` | Create collections, indexes and the admin account |
+| `npm run seed` | Same as setup, plus demo data when `SEED_DEMO_DATA=true` |
+
+---
+
+## 📄 License
+
+Built for the PizzaHub assignment. Free to use and adapt.
