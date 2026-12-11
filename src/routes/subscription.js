@@ -17,6 +17,18 @@ export const stripe = env.stripeSecretKey ? new Stripe(env.stripeSecretKey) : nu
 
 const PREMIUM_DURATION_DAYS = 30;
 
+// Newer Stripe API versions expose the billing period on the subscription
+// item instead of the subscription object itself. Support both.
+function subscriptionExpiry(subscription) {
+  const seconds =
+    subscription?.items?.data?.[0]?.current_period_end ??
+    subscription?.current_period_end;
+
+  return seconds
+    ? new Date(seconds * 1000)
+    : new Date(Date.now() + PREMIUM_DURATION_DAYS * 24 * 60 * 60 * 1000);
+}
+
 async function applyPremium(vendorId, expiresAt, stripeSubscriptionId) {
   const update = {
     subscriptionPlan: "premium",
@@ -118,23 +130,77 @@ subscriptionRouter.get(
   requireAuth,
   requireRole("vendor"),
   asyncHandler(async (req, res) => {
-    const transaction = await collections.transactions.findOne({
+    const vendorId = String(req.user._id);
+    let transaction = await collections.transactions.findOne({
       stripeSessionId: req.params.sessionId,
-      vendorId: String(req.user._id),
+      vendorId,
     });
 
     if (!transaction) {
       throw new HttpError(404, "Payment session not found.");
     }
 
+    // Webhooks are the source of truth in production, but a local checkout has
+    // no public webhook URL. Verifying the session directly makes the success
+    // page work immediately in both setups.
+    if (transaction.status !== "paid" && stripe) {
+      try {
+        const session = await stripe.checkout.sessions.retrieve(req.params.sessionId);
+        const paid =
+          session.payment_status === "paid" ||
+          (session.mode === "subscription" && session.status === "complete");
+
+        if (paid) {
+          const subscriptionId =
+            typeof session.subscription === "string"
+              ? session.subscription
+              : (session.subscription?.id ?? null);
+
+          let expiresAt = subscriptionExpiry();
+
+          if (subscriptionId) {
+            const subscription = await stripe.subscriptions.retrieve(subscriptionId);
+            expiresAt = subscriptionExpiry(subscription);
+          }
+
+          await collections.transactions.updateOne(
+            { stripeSessionId: session.id },
+            {
+              $set: {
+                status: "paid",
+                amount: (session.amount_total ?? env.premiumAmount) / 100,
+                currency: session.currency ?? env.premiumCurrency,
+                stripeSubscriptionId: subscriptionId,
+                paidAt: new Date(),
+              },
+            },
+          );
+
+          await applyPremium(vendorId, expiresAt, subscriptionId);
+
+          transaction = await collections.transactions.findOne({
+            stripeSessionId: req.params.sessionId,
+          });
+        }
+      } catch (error) {
+        // A temporary Stripe or network failure should not break the polling
+        // page; the webhook can still activate the plan later.
+        console.error("Stripe session verification failed:", error.message);
+      }
+    }
+
+    const user = await collections.users.findOne({ _id: vendorId });
+
     res.json({
       sessionId: transaction.stripeSessionId,
       status: transaction.status,
       amount: transaction.amount,
       currency: transaction.currency,
-      plan: effectivePlan(req.user),
-      expiresAt: req.user.subscriptionExpiresAt ?? null,
-      paidAt: transaction.status === "paid" ? transaction.createdAt : null,
+      plan: effectivePlan(user),
+      expiresAt: user?.subscriptionExpiresAt ?? null,
+      paidAt:
+        transaction.paidAt ??
+        (transaction.status === "paid" ? transaction.createdAt : null),
     });
   }),
 );
@@ -179,14 +245,12 @@ export async function stripeWebhookHandler(req, res) {
             ? session.subscription
             : session.subscription?.id;
 
-        let expiresAt = new Date(Date.now() + PREMIUM_DURATION_DAYS * 24 * 60 * 60 * 1000);
+        let expiresAt = subscriptionExpiry();
         let stripeSubscriptionId = subscriptionId ?? null;
 
         if (subscriptionId) {
           const subscription = await stripe.subscriptions.retrieve(subscriptionId);
-          if (subscription.current_period_end) {
-            expiresAt = new Date(subscription.current_period_end * 1000);
-          }
+          expiresAt = subscriptionExpiry(subscription);
           stripeSubscriptionId = subscription.id;
         }
 
@@ -229,9 +293,7 @@ export async function stripeWebhookHandler(req, res) {
         const vendorId = await vendorIdFromSubscription(subscription);
         if (!vendorId) break;
 
-        const expiresAt = subscription.current_period_end
-          ? new Date(subscription.current_period_end * 1000)
-          : new Date(Date.now() + PREMIUM_DURATION_DAYS * 24 * 60 * 60 * 1000);
+        const expiresAt = subscriptionExpiry(subscription);
 
         await collections.transactions.updateOne(
           { stripeSessionId: invoice.id },
@@ -267,9 +329,7 @@ export async function stripeWebhookHandler(req, res) {
         if (!vendorId) break;
 
         if (["active", "trialing"].includes(subscription.status)) {
-          const expiresAt = subscription.current_period_end
-            ? new Date(subscription.current_period_end * 1000)
-            : new Date(Date.now() + PREMIUM_DURATION_DAYS * 24 * 60 * 60 * 1000);
+          const expiresAt = subscriptionExpiry(subscription);
           await applyPremium(vendorId, expiresAt, subscription.id);
         } else if (["canceled", "unpaid", "incomplete_expired"].includes(subscription.status)) {
           await collections.users.updateOne(
