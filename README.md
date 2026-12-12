@@ -4,6 +4,15 @@ The REST API powering **PizzaHub**, a premium pizza ordering marketplace. Built 
 
 > The Next.js client lives in the companion [`pizzahub-client`](../pizzahub-client) repository.
 
+## 🔗 Links
+
+| | URL |
+| --- | --- |
+| API | https://pizzahub-server-ruddy.vercel.app |
+| Live site | https://pizzahub-client-seven-liard.vercel.app |
+| Client repository | https://github.com/UK-Biswas/pizzahub-client |
+| Server repository | https://github.com/UK-Biswas/pizzahub-server |
+
 ---
 
 ## ✨ What this API does
@@ -230,9 +239,42 @@ Business records use string UUID `_id`s so they can be joined with Better Auth u
 
 Premium lasts 30 days per payment, lifts the 3-item limit and gives featured placement plus a Premium badge.
 
+When `STRIPE_WEBHOOK_SECRET` is set, **Premium is activated only by a verified
+webhook event** (`checkout.session.completed`, renewals, cancellations and
+expiry). The direct session lookup in `GET /api/subscription/checkout/:sessionId`
+is only used as a local-development fallback when no webhook secret is configured;
+it still verifies the session with Stripe and never trusts the browser redirect.
+
 ---
 
 ## ☁️ Deployment (Render)
+
+### Vercel (current deployment)
+
+The API runs on Vercel as a Node function. Use these production values:
+
+```env
+NODE_ENV=production
+CLIENT_URL=https://pizzahub-client-seven-liard.vercel.app
+BETTER_AUTH_URL=https://pizzahub-client-seven-liard.vercel.app
+INTERNAL_API_URL=https://pizzahub-server-ruddy.vercel.app
+```
+
+- `BETTER_AUTH_URL` is the **client** origin because Google redirects through the
+  proxied `/api/auth/callback/google` route.
+- `INTERNAL_API_URL` must be the **public API** origin. Leaving it as
+  `http://127.0.0.1:5000` makes JWKS verification depend on localhost inside the
+  function and breaks intermittently on cold starts.
+- `CLIENT_URL` must be the deployed client origin; it is used for CORS and for
+  Stripe success/cancel redirects.
+- The Vercel **client** project also needs `API_URL` and `NEXT_PUBLIC_APP_URL`.
+  The client rewrites `/api/*` to `API_URL` at build time, so redeploy the client
+  after changing it.
+
+Google OAuth authorized redirect URI:
+`https://pizzahub-client-seven-liard.vercel.app/api/auth/callback/google`
+
+### Render / Railway (alternative)
 
 - Build command: `npm install`
 - Start command: `npm start`
@@ -251,6 +293,37 @@ Premium lasts 30 days per payment, lifts the 3-item limit and gives featured pla
 | `npm run start` | Start production server |
 | `npm run setup` | Create collections, indexes and the admin account |
 | `npm run seed` | Same as setup, plus demo data when `SEED_DEMO_DATA=true` |
+
+---
+
+## 🧩 Challenge requirements
+
+### 1. Advanced search and sorting
+
+`GET /api/menu` accepts `search`, `category`, `location`, `minPrice`, `maxPrice`,
+`sort` and `page`. `menu.js` validates the category, escapes the search term and
+builds a MongoDB aggregation pipeline (`$match` → price filter → `$sort` →
+`$skip`/`$limit`). Supported sorts are `price_asc`, `price_desc`, `rating`,
+`name_asc` and `newest`; Premium vendors are ranked first for featured placement.
+`GET /api/menu/locations` and `GET /api/menu/categories` supply the filter values.
+
+### 2. JWT verification middleware
+
+1. Better Auth issues a session cookie and bearer token.
+2. `GET /api/auth/token` exchanges the session for a short-lived JWT.
+3. `requireAuth` (`src/middleware/auth.js`) verifies signature, issuer and
+   audience with `jose` against the API's remote JWKS, then reloads the user from
+   MongoDB and rejects blocked accounts with **403**.
+4. `requireRole(...)` enforces Admin/Vendor/Customer access on protected routers;
+   handlers re-check resource ownership before updates and deletes.
+5. Missing, invalid or expired tokens return **401**.
+
+### 3. Professional API design
+
+Consistent `HttpError` responses, hand-written server-side validators, MongoDB
+indexes for search/order queries, hydration helpers that join users and menu
+items safely, and a typed environment configuration that never exposes secrets
+to the client.
 
 ---
 

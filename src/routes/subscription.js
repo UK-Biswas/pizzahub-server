@@ -140,10 +140,12 @@ subscriptionRouter.get(
       throw new HttpError(404, "Payment session not found.");
     }
 
-    // Webhooks are the source of truth in production, but a local checkout has
-    // no public webhook URL. Verifying the session directly makes the success
-    // page work immediately in both setups.
-    if (transaction.status !== "paid" && stripe) {
+    // Once a webhook secret is configured, Stripe webhooks are the only source
+    // of truth for activating Premium (see the checklist in the assignment).
+    // Without a webhook secret (local development), verify the session directly
+    // with Stripe so the success page still works and never trust the redirect.
+    const canVerifyDirectly = Boolean(stripe) && !env.stripeWebhookSecret;
+    if (transaction.status !== "paid" && canVerifyDirectly) {
       try {
         const session = await stripe.checkout.sessions.retrieve(req.params.sessionId);
         const paid =
