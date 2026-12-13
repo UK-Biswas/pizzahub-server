@@ -54,3 +54,12 @@ export const env = {
 };
 
 export const allowedOrigins = Array.from(new Set([env.clientUrl, env.authUrl]));
+
+// A localhost auth URL in production makes Better Auth send Google a
+// redirect_uri that can never be reached from a deployed client.
+if (env.isProduction && /localhost|127\.0\.0\.1/.test(env.authUrl)) {
+  console.warn(
+    "WARNING: BETTER_AUTH_URL points to localhost in production. " +
+      "Set it to the public client origin, e.g. https://your-client.vercel.app",
+  );
+}

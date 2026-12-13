@@ -271,8 +271,43 @@ INTERNAL_API_URL=https://pizzahub-server-ruddy.vercel.app
   The client rewrites `/api/*` to `API_URL` at build time, so redeploy the client
   after changing it.
 
-Google OAuth authorized redirect URI:
-`https://pizzahub-client-seven-liard.vercel.app/api/auth/callback/google`
+Google OAuth authorized redirect URIs (Google Cloud Console → APIs & Services →
+Credentials → your **Web application** OAuth 2.0 Client → Authorized redirect URIs):
+
+```
+http://localhost:3000/api/auth/callback/google                              # development
+https://pizzahub-client-seven-liard.vercel.app/api/auth/callback/google      # production
+```
+
+The values must match exactly: `https` (not `http`), no trailing slash and no
+port on the production host. Registering only the site origin
+(`https://your-client.vercel.app/`) does **not** authorize the callback path:
+Google compares the complete redirect URI, including `/api/auth/callback/google`.
+If the OAuth client is a **Desktop app** instead of a **Web application**,
+Google rejects every `https` redirect URI with `redirect_uri_mismatch` even if
+the URI is listed.
+
+Verify what Google currently accepts:
+
+```bash
+npm run check:oauth
+npm run check:oauth -- https://pizzahub-client-seven-liard.vercel.app
+```
+
+#### Troubleshooting: `Error 400: redirect_uri_mismatch`
+
+This error is rendered by Google before the request ever reaches PizzaHub, which
+means the OAuth client does not have the exact redirect URI that Better Auth
+generated. The API logs the generated value on boot:
+
+```
+Google OAuth redirect URI: https://<client-origin>/api/auth/callback/google
+```
+
+Fix it by registering that exact URI on the OAuth client whose **Client ID**
+matches `GOOGLE_CLIENT_ID` in the Vercel project, saving, then retrying after a
+few minutes (Google can take a while to propagate client changes). Use an
+incognito window to rule out a stale consent screen.
 
 ### Render / Railway (alternative)
 
@@ -293,6 +328,7 @@ Google OAuth authorized redirect URI:
 | `npm run start` | Start production server |
 | `npm run setup` | Create collections, indexes and the admin account |
 | `npm run seed` | Same as setup, plus demo data when `SEED_DEMO_DATA=true` |
+| `npm run check:oauth` | Verify Google accepts the OAuth redirect URI for an origin |
 
 ---
 

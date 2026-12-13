@@ -94,6 +94,11 @@ async function start() {
     await connectDB();
     app.listen(env.port, () => {
       console.log(`PizzaHub API listening on port ${env.port}`);
+      if (env.googleClientId) {
+        console.log(
+          `Google OAuth redirect URI: ${env.authUrl}/api/auth/callback/google`,
+        );
+      }
     });
   } catch (error) {
     console.error("Failed to start PizzaHub API:", error);

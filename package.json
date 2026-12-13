@@ -8,7 +8,8 @@
     "dev": "nodemon index.js",
     "start": "node index.js",
     "setup": "node scripts/seed.js",
-    "seed": "node scripts/seed.js"
+    "seed": "node scripts/seed.js",
+    "check:oauth": "node scripts/check-google-oauth.js"
   },
   "keywords": [
     "pizzahub",
